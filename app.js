@@ -104,14 +104,26 @@
 
   /* ----------------------------------------------------------- sound */
 
-  let audio = null;
+  // Browsers keep a page silent until the first touch, click or key press, so the sound starts there.
+  let audio = null, out = null;
+  function wake() {
+    try {
+      if (!audio) {
+        audio = new (window.AudioContext || window.webkitAudioContext)();
+        const level = audio.createGain(), limit = audio.createDynamicsCompressor();
+        level.gain.value = 0.75; level.connect(limit).connect(audio.destination); out = level;
+      }
+      if (audio.state !== 'running') audio.resume();
+    } catch (e) { audio = null; }
+  }
+  ['pointerdown', 'touchend', 'click', 'keydown'].forEach((n) => addEventListener(n, wake, { capture: true, passive: true }));
   function noise(len, freq, vol, q) {
     if (!audio) return;
     const n = audio.sampleRate * len, buf = audio.createBuffer(1, n, audio.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
     const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
     src.buffer = buf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q || 1; g.gain.value = vol;
-    src.connect(f).connect(g).connect(audio.destination); src.start();
+    src.connect(f).connect(g).connect(out); src.start();
   }
   const sfx = {
     click: () => noise(0.04, 2600, 0.5, 3),
@@ -121,13 +133,7 @@
     flicker: () => [80, 130, 400, 520, 890].forEach((t) => setTimeout(() => noise(0.05, 3800, 0.3, 5), t)),
     paper: () => noise(0.35, 3200, 0.25, 0.6)
   };
-  $('sound').addEventListener('click', () => {
-    const on = !audio;
-    if (on) { try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } sfx.click(); }
-    else { audio.close(); audio = null; }
-    $('sound').setAttribute('aria-pressed', on);
-    $('sound').textContent = on ? 'Sound on' : 'Sound off';
-  });
+  if ($('sound')) $('sound').remove(); // left over in older copies of index.html
 
   /* -------------------------------------------------------- the lock */
 
@@ -216,8 +222,8 @@
     lock.classList.remove('open'); say('door-status', '');
 
     $('welcome-name').textContent = file.name;
-    document.querySelector('.hello').textContent = file.past ? 'Welcome back, detective' : 'Welcome, detective';
-    const words = 'To continue your investigation, you need to attend ' + file.event + '.\nAccess costs ' + file.fee + ' EGP.';
+    document.querySelector('.hello').textContent = file.type === 'Old member' ? 'Welcome back, detective' : 'Welcome, detective';
+    const words = 'To continue your investigation, you need to attend ' + file.event + (file.fee === '0' ? '.\nYour access is already covered.' : '.\nAccess costs ' + file.fee + ' EGP.');
     const go = $('continue'); go.classList.remove('on');
     $('granted').classList.remove('stamped');
     const letters = lay(words);
@@ -269,7 +275,7 @@
       unpaid: 'Pay the access fee, then send the photo that proves it.',
       retry: "We couldn't confirm your last photo. Send a new one to keep your place on the case.",
       review: 'Your proof is logged. The team checks every photo by hand.',
-      confirmed: 'Your payment is confirmed and your place is yours. See you at ' + f.event + '.'
+      confirmed: (f.fee === '0' ? 'Your access is covered' : 'Your payment is confirmed') + ' and your place is yours. See you at ' + f.event + '.'
     }[state];
 
     const done = state === 'confirmed';
@@ -278,7 +284,7 @@
 
     // The fee sheet
     $('price').textContent = f.fee;
-    list($('facts'), [['Case', f.event], ['Rate', [f.past ? 'Past member' : '', f.round].filter(Boolean).join(', ')],
+    list($('facts'), [['Case', f.event], ['Rate', [f.type, f.round].filter(Boolean).join(', ')],
       ['Price until', f.until], ['Date', f.date], ['Venue', f.venue], ['Pay before', f.deadline]].filter((x) => x[1]), (x) => {
       const d = el('div'); d.append(el('dt', x[0]), el('dd', x[1])); return d;
     });
@@ -497,7 +503,7 @@
   /* ------------------------------------------------------- demo mode */
 
   const demoFiles = {
-    ACCEPT: { payment: 'unpaid' }, RETURN: { payment: 'unpaid', past: true, round: 'Round 1', until: '31 December', fee: '1,200' }, REVIEW: { payment: 'review' }, PASSED: { payment: 'confirmed' }
+    ACCEPT: { payment: 'unpaid', type: 'New member' }, RETURN: { payment: 'unpaid', type: 'Old member', round: 'Round 1', until: '31 December', fee: '1,200' }, REVIEW: { payment: 'review' }, PASSED: { payment: 'confirmed' }
   };
   async function demo(b) {
     await new Promise((r) => setTimeout(r, b.action === 'upload' ? 1800 : 700));
